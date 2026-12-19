@@ -389,6 +389,69 @@ QUnit.module("load", function () {
             })["catch"](JSZipTestUtils.assertNoError);
     });
 
+    QUnit.test("Zip slip : windows separators, drives and absolute paths are sanitized", function(assert) {
+        var done = assert.async();
+        var entries = {
+            "..\\..\\evil.txt": "evil.txt",
+            "/abs/evil.txt": "abs/evil.txt",
+            "C:\\x\\y.txt": "x/y.txt",
+            "a\\..\\..\\b.txt": "b.txt",
+            "\\\\server\\share\\unc.txt": "server/share/unc.txt",
+            "C:..\\drive_relative.txt": "drive_relative.txt",
+            "Hel\\lo.txt": "Hel\\lo.txt",
+            "safe/Hello.txt": "safe/Hello.txt"
+        };
+        var malicious = new JSZip();
+        var unsafeName;
+        for (unsafeName in entries) {
+            if (Object.prototype.hasOwnProperty.call(entries, unsafeName)) {
+                malicious.file(unsafeName, "content of " + unsafeName, {createFolders: false});
+            }
+        }
+        malicious.generateAsync({type: "binarystring"})
+            .then(function (content) {
+                return JSZip.loadAsync(content);
+            })
+            .then(function (zip) {
+                var names = [];
+                zip.forEach(function (relativePath) {
+                    names.push(relativePath);
+                });
+                for (var i = 0; i < names.length; i++) {
+                    assert.ok(!/^[\\/]/.test(names[i]), JSON.stringify(names[i]) + " is not absolute");
+                    assert.ok(!/^[a-zA-Z]:/.test(names[i]), JSON.stringify(names[i]) + " has no drive");
+                    assert.strictEqual(names[i].split(/[\\/]/).indexOf(".."), -1, JSON.stringify(names[i]) + " has no .. component");
+                }
+                var promises = [];
+                for (unsafeName in entries) {
+                    if (Object.prototype.hasOwnProperty.call(entries, unsafeName)) {
+                        var file = zip.file(entries[unsafeName]);
+                        assert.ok(file, JSON.stringify(unsafeName) + " is loaded as " + JSON.stringify(entries[unsafeName]));
+                        if (file) {
+                            assert.strictEqual(file.unsafeOriginalName, unsafeName, "the original name of " + JSON.stringify(unsafeName) + " is kept");
+                            promises.push(file.async("string"));
+                        } else {
+                            promises.push(null);
+                        }
+                    }
+                }
+                assert.equal(names.length, promises.length, "no other entry is loaded");
+                return JSZip.external.Promise.all(promises);
+            })
+            .then(function (contents) {
+                var i = 0;
+                for (unsafeName in entries) {
+                    if (Object.prototype.hasOwnProperty.call(entries, unsafeName)) {
+                        assert.equal(contents[i++], "content of " + unsafeName, "the content of " + JSON.stringify(unsafeName) + " was correctly read.");
+                    }
+                }
+                done();
+            }, function failure(e) {
+                assert.ok(false, "An exception were thrown: " + e.message);
+                done();
+            });
+    });
+
     // cat Hello.txt all.zip > all_prepended_bytes.zip
     JSZipTestUtils.testZipFile("zip file with prepended bytes", "ref/all_prepended_bytes.zip", function(assert, file) {
         var done = assert.async();

@@ -336,8 +336,13 @@ QUnit.test("generateAsync keep the explicit / folder", function (assert) {
     zip.generateAsync({type:"string"})
         .then(JSZip.loadAsync)
         .then(function(zip) {
-            assert.ok(zip.file("/file1"), "root files are present");
-            assert.ok(zip.file("/root1/file2"), "root folders are present");
+            // loadAsync removes the leading / (zip slip), the generated names are kept in unsafeOriginalName
+            var file1 = zip.file("file1");
+            var file2 = zip.file("root1/file2");
+            assert.ok(file1, "root files are present");
+            assert.ok(file2, "root folders are present");
+            assert.equal(file1 && file1.unsafeOriginalName, "/file1", "the explicit / of root files is kept");
+            assert.equal(file2 && file2.unsafeOriginalName, "/root1/file2", "the explicit / of root folders is kept");
 
             done();
         })["catch"](JSZipTestUtils.assertNoError);
