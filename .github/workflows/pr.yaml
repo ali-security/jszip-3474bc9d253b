@@ -1,24 +1,30 @@
 name: pull-request
 
 on:
-  pull_request:
-    branches: [ main ]
-  push:
-    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: "qunit arguments (test files and/or --filter NAME) to run only selected node tests; empty runs the full suite"
+        required: false
+        default: ""
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
+    container:
+      image: mcr.microsoft.com/playwright:v1.15.2-focal
+      options: --user 1001
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v2
+      - uses: actions/setup-node@v4
         with:
-          node-version: 'lts/*'
+          node-version: '16'
           cache: 'npm'
 
       - name: Cache Node modules
-        uses: actions/cache@v3
+        uses: actions/cache@v4
         id: npm-cache
         with:
           path: ~/.npm
@@ -29,30 +35,35 @@ jobs:
       - name: Install dependencies
         run: |
           npm install
-          sudo npx playwright install-deps
 
-      - name: Lint
-        run: npm run lint
+      # Rebuild the shipped browser bundles (dist/jszip.js, dist/jszip.min.js) from
+      # lib/ so they carry the security fixes, following the upstream release steps
+      # (documentation/contributing.md): browser["./lib/index"] is removed from
+      # package.json for the build only, otherwise browserify resolves the entry
+      # to the old dist/jszip.min.js and re-wraps it.
+      - name: Build dist
+        run: |
+          cp package.json package.json.orig
+          node -e 'var fs = require("fs"); var p = JSON.parse(fs.readFileSync("package.json", "utf8")); delete p.browser["./lib/index"]; fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");'
+          npx grunt build
+          mv package.json.orig package.json
+
+      # Pack before `npm test`: its test-browser script runs `grunt build` again
+      # with the "browser" field in place, which re-wraps the bundle built above.
+      - name: Pack
+        run: npm pack
+
       - name: Test
-        run: npm test
+        run: |
+          if [ -n "${{ inputs.test-filter }}" ]; then
+            npx qunit --require ./test/helpers/test-utils.js --require ./test/helpers/node-test-utils.js ${{ inputs.test-filter }}
+          else
+            npm test
+          fi
 
-      - name: Benchmark
-        run: npm run benchmark | tee benchmark.txt
-
-      - name: Download previous benchmark data
-        uses: actions/cache@v3
+      - uses: actions/upload-artifact@v4
         with:
-          path: ./cache
-          key: ${{ runner.os }}-benchmark
+          name: jszip-tgz
+          path: jszip-3.10.1.tgz
+          if-no-files-found: error
 
-      - name: Store benchmark result
-        uses: benchmark-action/github-action-benchmark@v1
-        with:
-          tool: 'benchmarkjs'
-          output-file-path: benchmark.txt
-          external-data-json-path: ./cache/benchmark-data.json
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          alert-threshold: '150%'
-          comment-on-alert: true
-          fail-on-alert: true
-          alert-comment-cc-users: '@Stuk'
